@@ -3,3 +3,5 @@ dist/
 preview/
 __pycache__/
 .DS_Store
+music.m4a
+music.mp3

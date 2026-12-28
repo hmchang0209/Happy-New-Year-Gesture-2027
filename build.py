@@ -27,6 +27,10 @@ def letter(source):
 def img(file):
     if file.is_symlink() or file.stat().st_size>35_000_000: stop('请用不超过 35 MB 的普通照片文件。')
     def data(mime,b):return 'data:image/'+mime+';base64,'+base64.b64encode(b).decode('ascii')
+    if file.suffix.lower()=='.webp':
+        raw=file.read_bytes()
+        if raw[:4]==b'RIFF' and raw[8:16] in (b'WEBPVP8 ', b'WEBPVP8L') and int.from_bytes(raw[16:20],'little')+20 in (len(raw),len(raw)-1) and len(raw)<220000:
+            return data('webp',raw)
     # Decode, auto-orient and re-encode in memory or a temporary directory.
     try:
         from PIL import Image, ImageOps
@@ -93,11 +97,28 @@ def build():
     text=(ROOT/'template.html').read_text(encoding='utf-8')
     assert text.count('__CARD_DATA__')==1 and text.count('__TO__')==2
     text=text.replace('__TO__',html.escape(to)).replace('__CARD_DATA__',json.dumps(obj,ensure_ascii=True).replace('<','\\u003c'))
+    # Compact entry page. Images are bundled with the renderer to avoid tainted WebGL textures.
+    chunks=list(re.finditer('<script>(.*?)</script>',text,re.S))
+    if len(chunks)!=6:stop('请检查模板版本。')
+    music=[p for p in [ROOT/'music.m4a',ROOT/'music.mp3'] if p.is_file() and not args.demo]
+    if len(music)>1:stop('只需保留一个配乐文件。')
+    code='\n;\n'.join(m.group(1) for m in chunks[1:])
+    if music:
+        f=music[0]
+        if f.is_symlink() or not 0<f.stat().st_size<6000000:stop('请提供不超过 6 MB 的授权配乐片段。')
+        audio=f.read_bytes()
+        if not (audio[4:8]==b'ftyp' or audio[:3]==b'ID3' or (audio[:1]==b'\xff' and len(audio)>1 and audio[1]>=224)):stop('配乐应为 M4A 或 MP3。')
+        score=(ROOT/'sound.js').read_text().replace('__SOUND_DATA__',base64.b64encode(audio).decode())
+        code=code.replace('// No song is distributed with this template.',score)
+    text=text[:chunks[1].start()]+'<script src="card.js"></script></body></html>'
+    text=text.replace('</style>', 'main{background:#040918 url(data:image/webp;base64,'+base64.b64encode((ROOT/'poster.webp').read_bytes()).decode()+') center/cover no-repeat}</style>')
+    print('配乐已加入' if music else '仅保留互动音效')
     dest=ROOT/('preview' if args.demo else 'dist')
-    if dest.is_symlink() or (dest.exists() and any(f.name not in {'index.html','hand.bin','core.bin'} or f.is_symlink() for f in dest.iterdir())):stop('输出目录含其他文件，请另用空白工程。')
+    if dest.is_symlink() or (dest.exists() and any(f.name not in {'index.html','hand.bin','core.bin','card.js'} or f.is_symlink() for f in dest.iterdir())):stop('输出目录含其他文件，请另用空白工程。')
     dest.mkdir(exist_ok=True)
     for n in ('core.bin','hand.bin'):shutil.copyfile(ROOT/n,dest/n)
+    (dest/'card.js').write_text(code,encoding='utf-8')
     (dest/'index.html').write_text(text,encoding='utf-8')
     print(f'{dest.name}/index.html 已生成，收件人 {to}，署名 {sender}，{len(pics)} 张照片，{len(wish.splitlines())} 行祝福。')
-    print('本地示例，不要发布。' if args.demo else '仅选 dist 文件夹中的三个文件发布，持链接者可查看和转发。')
+    print('本地示例，不要发布。' if args.demo else '仅选 dist 文件夹中的四个文件发布，持链接者可查看和转发。')
 if __name__=='__main__':build()
