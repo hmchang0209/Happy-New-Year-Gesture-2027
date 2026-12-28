@@ -31,8 +31,8 @@ p{font-size:3.1cqw;letter-spacing:.025em;color:#e1e9f7;margin:3cqw 0 0}
 video{transform:scaleX(-1)}
 #label{display:flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;font-weight:600;font-size:3.42cqw;letter-spacing:.035em;color:#ffebbe;line-height:1.28;min-height:6.8cqw;padding:.85cqw .5cqw}
 main.selfie #preview{z-index:3}
-#screen video{display:block}
-#screen #pose{object-fit:fill}
+#screen video{display:block;opacity:.001;object-fit:contain;transform:none;pointer-events:none}
+#screen #pose{display:block;object-fit:fill;position:absolute;inset:0;z-index:1}
 
 #status,#msg{background:#061225e6;border:1px solid #ffe7bd59;border-radius:4cqw;backdrop-filter:blur(14px);padding:2.8cqw 3cqw;overflow:hidden;pointer-events:none;width:91%;bottom:18.2cqw}
 #hint{font-size:4cqw;letter-spacing:.03em;line-height:1.4}
@@ -91,7 +91,7 @@ class Palm {
   if(!points||points.length!==21)return bad('抬起一只手，掌心朝向镜头')
   const p=points,ids=[0,5,9,13,17],tips=[8,12,16,20]
   const dist=(i,j)=>Math.hypot((p[i][0]-p[j][0])*aspect,p[i][1]-p[j][1])
-  if([...ids,...tips].some(i=>p[i][0]<.012||p[i][0]>.988||p[i][1]<.012||p[i][1]>.988))return bad('稍退后一点，让手指和手腕都入镜')
+  if([...ids,...tips].some(i=>p[i][0]<.012||p[i][0]>.988||p[i][1]<.012||p[i][1]>.988))return bad('手稍退，让指尖和手腕入镜')
   const scale=dist(0,9),width=dist(5,17)
   if(scale<.068||width<.023)return bad('靠近一点，掌心朝前')
   const avg=j=>ids.reduce((a,i)=>a+p[i][j],0)/5
@@ -1600,10 +1600,10 @@ function ui(){
 }
 function abortCam(){
  token++;if(stream)stream.getTracks().forEach(x=>x.stop());stream=null;
- v.srcObject=null;viewY=.5;v.style.objectPosition='50% 50%';tracker.reset();lastFrame=-1;lastHand=null;cursor=null;busy=0;liveAt=0;
+ v.srcObject=null;tracker.reset();lastFrame=-1;lastHand=null;cursor=null;busy=0;liveAt=0;
  pen.clearRect(0,0,480,270)
 }
-let drag=null,viewY=.5;
+let drag=null;
 function reset(reason=''){
  drag=null;reading=false;
  wall.reset();window.cardScore?.set('off');abortCam();cutAudio();turning=null;wheel=target=0;take=-1;start=epoch=now;mode=0;
@@ -1693,25 +1693,28 @@ function initWorker(){
   busy=0;const delay=clock()-d.ts;
   ms.detection.push([d.ms,delay]);if(ms.detection.length>450)ms.detection.shift();
   const h=tracker.read(delay<245?d.points:null,d.ts,v.videoWidth/v.videoHeight);
-  recognize(h);if(!hidden&&mode!==3)outline(h)
+  recognize(h)
  }
 }
+// Fixed, mirrored full sensor view. Only the drawn hand moves.
+const soft=document.createElement('canvas');soft.width=24;soft.height=14;
+const matte=soft.getContext('2d',{alpha:false});
 function outline(h){
- const g=pen,p=h.points;g.clearRect(0,0,480,270);
- if(!p)return
- if(!v.videoWidth||!v.videoHeight)return;
- const cover=Math.max(480/v.videoWidth,270/v.videoHeight);
- const width=v.videoWidth*cover,height=v.videoHeight*cover;
- // Follow vertical overflow only. No horizontal crop for portrait and 4:3 feeds.
- const excess=height-270;
- if(excess>1){
-  const ys=[0,4,8,12,16,20].map(i=>p[i][1]*height);
-  const top=Math.min(...ys),bottom=Math.max(...ys);
-  const desired=Math.max(0,Math.min(1,((top+bottom)*.5-135)/excess));
-  if(top-excess*viewY<15||bottom-excess*viewY>255)viewY+=(desired-viewY)*.26;
-  v.style.objectPosition='50% '+(viewY*100)+'%';
+ const g=pen,sw=v.videoWidth,sh=v.videoHeight;
+ if(!sw||!sh||v.readyState<2)return;
+ const scale=Math.min(480/sw,270/sh),width=sw*scale,height=sh*scale;
+ const left=(480-width)/2,top=(270-height)/2;
+ g.save();g.setTransform(-1,0,0,1,480,0);g.shadowBlur=0;
+ if(left>.01||top>.01){
+  const k=Math.max(24/sw,14/sh);
+  matte.drawImage(v,(24-sw*k)/2,(14-sh*k)/2,sw*k,sh*k);
+  g.imageSmoothingEnabled=true;g.drawImage(soft,0,0,480,270);
+  g.fillStyle='rgba(5,14,26,.22)';g.fillRect(0,0,480,270);
  }
- const coords=i=>[240+(.5-p[i][0])*width,p[i][1]*height-excess*viewY];
+ g.drawImage(v,left,top,width,height);g.restore();
+ const p=h?.points;
+ if(!p||performance.now()-h.ts>175)return;
+ const coords=i=>[left+(1-p[i][0])*width,top+p[i][1]*height];
  g.beginPath();
  for(const path of [[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[17,0]]){
   g.moveTo(...coords(path[0]));for(const i of path.slice(1))g.lineTo(...coords(i))
@@ -1722,6 +1725,7 @@ function outline(h){
 function pump(n){
  if(n!==token||!stream)return;
  const ts=clock()
+ if(!hidden&&mode!==3&&v.readyState>=2)outline(lastHand);
  if(hot&&!busy&&v.readyState>=2&&v.currentTime!==lastFrame){
   busy=ts;lastFrame=v.currentTime
   createImageBitmap(v).then(im=>{
@@ -1816,7 +1820,7 @@ function frame(ts){
 $('#start').onclick=playCamera;
 $('#manual').onclick=()=>{reset();input='mouse';album()};
 $('#restart').onclick=$('#cam').onclick=$('#replay').onclick=()=>reset();
-$('#toggle').onclick=()=>{hidden=!hidden;ui();if(!hidden&&lastHand)outline(lastHand)};
+$('#toggle').onclick=()=>{hidden=!hidden;ui();if(!hidden)outline(lastHand)};
 $('#left').onclick=()=>turn(-1);$('#right').onclick=()=>turn(1);
 $('#sound').onclick=()=>{quiet=!quiet;if(quiet)cutAudio();syncMusic();$('#sound').classList.toggle('muted',quiet);$('#sound').title=quiet?'打开声音（M）':'关闭声音（M）'};
 
