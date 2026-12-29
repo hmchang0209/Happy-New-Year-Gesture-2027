@@ -107,5 +107,5 @@ window.cardScore=(()=>{
  }
  document.addEventListener('visibilitychange',refresh);
  window.addEventListener('pagehide',()=>set('off'));
- return {set,log,playing:()=>!!active}
+ return {set,preload:load,log,playing:()=>!!active}
 })();
